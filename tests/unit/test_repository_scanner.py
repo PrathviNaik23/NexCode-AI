@@ -5,6 +5,7 @@ import pytest
 from intelligence.repository_scanner.file_analyzer import scan_files
 from intelligence.repository_scanner.language_detector import detect_languages
 from intelligence.repository_scanner.scanner import scan_project
+from intelligence.repository_scanner.framework_detector import detect_frameworks
 
 
 def test_scan_project_scans_nested_files_and_returns_stable_metadata(tmp_path: Path):
@@ -81,3 +82,82 @@ def test_language_counts_use_deterministic_tie_order():
     expected = {"JavaScript": 2, "Python": 2, "TypeScript": 2}
     assert detect_languages(files) == expected
     assert detect_languages(reversed(files)) == expected
+
+
+def test_detect_frameworks_requires_declared_dependencies(tmp_path: Path):
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+
+    assert detect_frameworks(tmp_path) == []
+
+
+def test_detect_fastapi(tmp_path: Path):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "fastapi==0.115.0\n"
+        "uvicorn[standard]>=0.34.0\n"
+        "# django==5.0.0\n",
+        encoding="utf-8",
+    )
+
+    frameworks = detect_frameworks(str(tmp_path))
+
+    assert frameworks == ["FastAPI"]
+
+
+def test_detect_react(tmp_path: Path):
+    package_json = tmp_path / "package.json"
+    package_json.write_text(
+        """
+        {
+            "dependencies": {
+                "react": "^19.0.0"
+            }
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    frameworks = detect_frameworks(str(tmp_path))
+
+    assert frameworks == ["React"]
+
+
+def test_detect_multiple_frameworks(tmp_path: Path):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "fastapi==0.115.0\n"
+        "django==5.0.0\n",
+        encoding="utf-8",
+    )
+
+    frameworks = detect_frameworks(str(tmp_path))
+
+    assert frameworks == ["Django", "FastAPI"]
+
+
+def test_detect_frameworks_handles_missing_and_malformed_dependency_files(tmp_path: Path):
+    assert detect_frameworks(tmp_path) == []
+
+    (tmp_path / "requirements.txt").write_text("fastapi==0.1\n", encoding="utf-8")
+    (tmp_path / "package.json").write_text("{invalid json", encoding="utf-8")
+    assert detect_frameworks(tmp_path) == ["FastAPI"]
+
+
+@pytest.mark.parametrize(
+    "package_json", ["[]", '{"dependencies": []}', '{"dependencies": {"react": null}}']
+)
+def test_detect_frameworks_ignores_invalid_package_json_shapes(
+    tmp_path: Path, package_json: str
+):
+    (tmp_path / "package.json").write_text(package_json, encoding="utf-8")
+
+    assert detect_frameworks(tmp_path) == []
+
+
+def test_detect_frameworks_normalizes_python_package_names(tmp_path: Path):
+    (tmp_path / "requirements.txt").write_text(
+        "FASTAPI[standard]>=0.100; python_version >= '3.10'\n",
+        encoding="utf-8",
+    )
+
+    assert detect_frameworks(tmp_path) == ["FastAPI"]
