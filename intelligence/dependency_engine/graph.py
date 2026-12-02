@@ -135,6 +135,19 @@ class DependencyGraph:
         """Return deterministic representative cycles in the graph."""
         return self.find_cycles()
 
+    @property
+    def cyclic_modules(self) -> frozenset[str]:
+        """Return every node that belongs to a cycle, including self-loops."""
+        cyclic: set[str] = set()
+        for component in self._strongly_connected_components():
+            if len(component) > 1:
+                cyclic.update(component)
+            elif component:
+                only = next(iter(component))
+                if only in self._adjacency[only]:
+                    cyclic.add(only)
+        return frozenset(cyclic)
+
     def to_model(self) -> DependencyGraphInfo:
         """Create a stable Pydantic snapshot of this graph."""
         return DependencyGraphInfo(
