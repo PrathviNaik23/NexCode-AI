@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from collections import deque
 
 from .models import (
@@ -22,10 +22,19 @@ class DependencyGraph:
     explicitly to retain isolated modules.
     """
 
-    def __init__(self, dependencies: Iterable[DependencyInfo] = ()) -> None:
+    def __init__(
+        self,
+        dependencies: Iterable[DependencyInfo] = (),
+        *,
+        module_file_paths: Mapping[str, str] | None = None,
+    ) -> None:
         self._nodes: set[str] = set()
         self._adjacency: dict[str, set[str]] = {}
         self._reverse_adjacency: dict[str, set[str]] = {}
+        self._module_file_paths: dict[str, str] = {}
+        if module_file_paths is not None:
+            for module_name, file_path in module_file_paths.items():
+                self.add_module_file(module_name, file_path)
         for dependency in dependencies:
             self.add_dependency(dependency)
 
@@ -55,6 +64,24 @@ class DependencyGraph:
             and dependency.resolved_target_module is not None
         ):
             self.add_edge(dependency.source_module, dependency.resolved_target_module)
+            if dependency.resolved_target_file is not None:
+                self.add_module_file(dependency.resolved_target_module, dependency.resolved_target_file)
+
+    def add_module_file(self, module_name: str, relative_file_path: str) -> None:
+        """Associate repository-relative metadata with a module node."""
+        self._validate_module_name(module_name)
+        if not isinstance(relative_file_path, str) or not relative_file_path.strip():
+            raise ValueError("relative_file_path must be a non-empty string")
+        self.add_node(module_name)
+        previous = self._module_file_paths.get(module_name)
+        if previous is not None and previous != relative_file_path:
+            raise ValueError(f"conflicting file paths for module {module_name!r}")
+        self._module_file_paths[module_name] = relative_file_path
+
+    @property
+    def module_file_paths(self) -> dict[str, str]:
+        """Return a copy of known module to repository-relative file metadata."""
+        return dict(self._module_file_paths)
 
     def get_dependencies(self, module_name: str) -> list[str]:
         """Return direct dependencies of a module in sorted order."""
