@@ -235,6 +235,7 @@ def _classify_failure(result: TestRunResult | TestExecutionResult,
         return FailureType.COLLECTION_FAILURE
     if traceback.exception_type in {"ModuleNotFoundError", "ImportError"} or "no module named" in text:
         return FailureType.DEPENDENCY_FAILURE if "no module named" in text or traceback.exception_type == "ModuleNotFoundError" else FailureType.ENVIRONMENT_FAILURE
+    process_category = None
     if isinstance(result, TestRunResult):
         process_category = classify_execution(result)
         if process_category and process_category.value in {"process_error", "environment_error"}:
@@ -248,6 +249,8 @@ def _classify_failure(result: TestRunResult | TestExecutionResult,
     if app_frames:
         return FailureType.APPLICATION_FAILURE
     if traceback.exception_type == "AssertionError" or test_frames:
+        return FailureType.TEST_FAILURE
+    if process_category is not None and process_category.value == "assertion_failure" and not app_frames:
         return FailureType.TEST_FAILURE
     if result.status is ExecutionStatus.ERROR:
         return FailureType.ENVIRONMENT_FAILURE

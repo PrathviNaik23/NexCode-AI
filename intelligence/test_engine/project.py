@@ -65,6 +65,31 @@ def build_project_index(sources: Mapping[str, str] | None) -> ProjectIndex:
     return ProjectIndex(modules, file_to_module, tuple(issues), True)
 
 
+def build_project_index_from_modules(
+    modules_by_path: Mapping[str, ast.Module],
+    *,
+    parse_issues: tuple[TestParseIssue, ...] = (),
+) -> ProjectIndex:
+    """Build the same index from ASTs already parsed by another pipeline stage."""
+    if not isinstance(modules_by_path, Mapping) or any(
+        not isinstance(path, str) or not isinstance(module, ast.Module)
+        for path, module in modules_by_path.items()
+    ):
+        raise TestAnalysisError("modules_by_path must map relative paths to ast.Module values")
+    modules: dict[str, ProjectModule] = {}
+    file_to_module: dict[str, str] = {}
+    for path in sorted(modules_by_path):
+        _validate_relative_path(path)
+        module_name = module_name_from_path(path)
+        if module_name in modules:
+            raise TestAnalysisError(f"duplicate project module name: {module_name}")
+        modules[module_name] = ProjectModule(path, module_name, modules_by_path[path])
+        file_to_module[path] = module_name
+    if any(not isinstance(issue, TestParseIssue) for issue in parse_issues):
+        raise TestAnalysisError("parse_issues must contain TestParseIssue values")
+    return ProjectIndex(modules, file_to_module, tuple(parse_issues), True)
+
+
 def module_name_from_path(file_path: str) -> str:
     """Convert a repository-relative Python path to a stable import-style name."""
     path = Path(file_path)

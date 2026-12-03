@@ -62,6 +62,9 @@ def analyze_test_sources(
     findings: Iterable[BugFinding | SecurityFinding] = (),
     discovered_files: Iterable[TestFileInfo] = (),
     parse_issues: Iterable[TestParseIssue] = (),
+    project_index: ProjectIndex | None = None,
+    parsed_test_modules: Mapping[str, ast.Module] | None = None,
+    preparsed_issues: Mapping[str, TestParseIssue] | None = None,
 ) -> TestAnalysis:
     """Analyze caller-provided tests and source inventory in one static pass."""
     if not isinstance(repository_root, str) or not repository_root.strip():
@@ -70,7 +73,23 @@ def analyze_test_sources(
         raise TestAnalysisError("test_sources must map relative file paths to source strings")
     if any(not isinstance(path, str) or not isinstance(source, str) for path, source in test_sources.items()):
         raise TestAnalysisError("test_sources must contain relative path and source strings")
-    project_index = build_project_index(project_sources)
+    if project_index is not None:
+        if not isinstance(project_index, ProjectIndex) or project_sources is not None:
+            raise TestAnalysisError("project_index must be a ProjectIndex and cannot be combined with project_sources")
+    else:
+        project_index = build_project_index(project_sources)
+    parsed_tests = {} if parsed_test_modules is None else parsed_test_modules
+    if not isinstance(parsed_tests, Mapping) or any(
+        not isinstance(path, str) or not isinstance(module, ast.Module)
+        for path, module in parsed_tests.items()
+    ):
+        raise TestAnalysisError("parsed_test_modules must map relative paths to ast.Module values")
+    known_issues = {} if preparsed_issues is None else preparsed_issues
+    if not isinstance(known_issues, Mapping) or any(
+        not isinstance(path, str) or not isinstance(issue, TestParseIssue)
+        for path, issue in known_issues.items()
+    ):
+        raise TestAnalysisError("preparsed_issues must map relative paths to TestParseIssue values")
     files = list(discovered_files)
     tests: list[TestCaseInfo] = []
     fixtures: list[TestFixtureInfo] = []
@@ -78,7 +97,10 @@ def analyze_test_sources(
     existing_paths = {file.file_path for file in files}
     for path in sorted(test_sources):
         _validate_relative_file(path)
-        analyzed = _analyze_test_file(test_sources[path], path, project_index)
+        if path in known_issues:
+            analyzed = TestFileAnalysis(file_path=path, parse_issue=known_issues[path])
+        else:
+            analyzed = _analyze_test_file(test_sources[path], path, project_index, parsed_tests.get(path))
         tests.extend(analyzed.tests)
         fixtures.extend(analyzed.fixtures)
         if analyzed.parse_issue is not None:
@@ -193,17 +215,23 @@ def analyze_tests(
     )
 
 
-def _analyze_test_file(source: str, file_path: str, project_index: ProjectIndex) -> TestFileAnalysis:
+def _analyze_test_file(
+    source: str, file_path: str, project_index: ProjectIndex,
+    parsed_module: ast.Module | None = None,
+) -> TestFileAnalysis:
     test_module_name = module_name_from_path(file_path)
-    try:
-        module = parse_source(source, file_path=file_path)
-    except SourceParseError as error:
-        return TestFileAnalysis(file_path=file_path, parse_issue=TestParseIssue(
-            file_path=file_path,
-            kind=ParseIssueKind.PARSE_ERROR,
-            message=str(error),
-            line_number=error.line_number,
-        ))
+    if parsed_module is not None:
+        module = parsed_module
+    else:
+        try:
+            module = parse_source(source, file_path=file_path)
+        except SourceParseError as error:
+            return TestFileAnalysis(file_path=file_path, parse_issue=TestParseIssue(
+                file_path=file_path,
+                kind=ParseIssueKind.PARSE_ERROR,
+                message=str(error),
+                line_number=error.line_number,
+            ))
     bindings = _collect_imports(module, test_module_name, project_index)
     fixture_nodes = [
         node for node in ast.walk(module)

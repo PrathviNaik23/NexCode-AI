@@ -5,6 +5,8 @@ from intelligence.test_engine import (
     analyze_test_file,
     analyze_test_sources,
 )
+from intelligence.ast_engine.parser import parse_source
+from intelligence.test_engine.project import build_project_index_from_modules
 
 
 def test_pytest_functions_classes_fixtures_markers_and_type():
@@ -92,3 +94,26 @@ def test_repository_source_analysis_continues_after_malformed_test_file():
     assert [case.test_name for case in result.tests] == ["test_ok"]
     assert len(result.parse_issues) == 1
     assert result.parse_issues[0].file_path == "tests/test_bad.py"
+
+
+def test_preparsed_project_and_test_modules_match_original_analysis():
+    project_sources = {"app/user.py": "def create_user(name): return name\n"}
+    test_sources = {
+        "tests/test_user.py": (
+            "from app.user import create_user\n"
+            "def test_create_user():\n    assert create_user('Ada') == 'Ada'\n"
+        )
+    }
+    original = analyze_test_sources(test_sources, "/repo", project_sources=project_sources,
+                                   affected_modules=["app.user"])
+    project_modules = {
+        path: parse_source(source, file_path=path) for path, source in project_sources.items()
+    }
+    parsed_tests = {
+        path: parse_source(source, file_path=path) for path, source in test_sources.items()
+    }
+    reused = analyze_test_sources(
+        test_sources, "/repo", project_index=build_project_index_from_modules(project_modules),
+        parsed_test_modules=parsed_tests, affected_modules=["app.user"],
+    )
+    assert reused == original

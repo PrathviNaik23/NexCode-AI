@@ -75,6 +75,23 @@ def test_test_dependency_timeout_collection_and_unknown_classifications(tmp_path
     assert analyze_failure(unknown, repository_root=tmp_path).failure_type is FailureType.UNKNOWN_FAILURE
 
 
+def test_execution_assertion_classifier_without_application_frame_is_test_failure(tmp_path):
+    analysis, case = _analysis(tmp_path)
+    result = analyze_failure(_run(case, traceback="AssertionError: expected value"), test_analysis=analysis)
+    assert result.failure_type is FailureType.TEST_FAILURE
+
+
+def test_application_frame_still_wins_when_execution_classifier_sees_assertion(tmp_path):
+    analysis, case = _analysis(tmp_path)
+    trace = (
+        "Traceback (most recent call last):\n"
+        "  File 'app/service.py', line 2, in run\n"
+        "AssertionError: unexpected result\n"
+    )
+    result = analyze_failure(_run(case, traceback=trace), test_analysis=analysis)
+    assert result.failure_type is FailureType.APPLICATION_FAILURE
+
+
 def test_outside_traceback_path_is_not_read_or_ranked(tmp_path):
     outside = tmp_path.parent / "outside_failure.py"
     outside.write_text("password = 'hidden-value'\n")
