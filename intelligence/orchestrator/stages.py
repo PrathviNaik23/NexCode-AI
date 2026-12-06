@@ -252,7 +252,8 @@ def failure_analysis(context: PipelineContext) -> StageOutcome:
     if result is None:
         raise StageSkipped("No test execution result is available")
     failed = [item for item in result.test_results if item.status in {ExecutionStatus.FAILED, ExecutionStatus.ERROR}]
-    has_process_failure = result.status in {ExecutionStatus.ERROR, ExecutionStatus.FAILED, ExecutionStatus.TIMEOUT}
+    has_process_failure = result.status in {ExecutionStatus.ERROR, ExecutionStatus.FAILED, ExecutionStatus.TIMEOUT,
+                                            ExecutionStatus.INCOMPLETE}
     if not failed and not has_process_failure:
         context.set_failure_analyses([])
         return StageOutcome({"analyses": [], "failure_count": 0}, {"failure_count": 0})

@@ -17,6 +17,16 @@ class ProcessLaunchError(ExecutionError):
 
 def build_execution_command(request: TestExecutionRequest) -> tuple[list[str], str]:
     """Build a deterministic argv and cwd after validating all repository paths."""
+    argv, cwd, _relative = resolve_execution_target(request)
+    return argv, str(cwd)
+
+
+def resolve_execution_target(request: TestExecutionRequest) -> tuple[list[str], Path, str]:
+    """Return argv, the resolved working directory, and its repository-relative form.
+
+    The relative form lets a caller enter the working directory from an already
+    verified descriptor instead of resolving the absolute path a second time.
+    """
     if not isinstance(request, TestExecutionRequest):
         raise ExecutionError("request must be a TestExecutionRequest")
     root = Path(request.repository_root).expanduser().resolve(strict=True)
@@ -65,7 +75,8 @@ def build_execution_command(request: TestExecutionRequest) -> tuple[list[str], s
         argv = [os.sys.executable, "-m", "unittest", *names]
     else:
         raise ExecutionError("unsupported test framework")
-    return argv, str(cwd)
+    relative = "" if cwd == root else cwd.relative_to(root).as_posix()
+    return argv, cwd, relative
 
 
 def _inside(path: Path, root: Path) -> bool:

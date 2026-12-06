@@ -1,5 +1,5 @@
 """Apply an explicit policy to parsed test outcomes."""
-from .models import ExecutionStatus, TestRunResult, ValidationPolicy, ValidationResult
+from .models import ExecutionStatus, TestRunResult, ValidationPolicy, ValidationResult, is_incomplete_execution
 
 
 def validate_test_run(result: TestRunResult, policy: ValidationPolicy | None = None) -> ValidationResult:
@@ -15,6 +15,8 @@ def validate_test_run(result: TestRunResult, policy: ValidationPolicy | None = N
     unexpected = sorted(row.test_id for row in failed_rows if row.test_id not in expected and not (row.unexpected_pass and policy.allow_xpass))
     if result.timed_out or result.status is ExecutionStatus.TIMEOUT:
         valid, reason = False, "execution timed out"
+    elif is_incomplete_execution(result):
+        valid, reason = False, "execution output or process cleanup was incomplete"
     elif result.status is ExecutionStatus.ERROR:
         valid, reason = False, "execution or test collection error"
     elif policy.require_at_least_one_test and result.summary.total == 0:
@@ -31,8 +33,6 @@ def validate_test_run(result: TestRunResult, policy: ValidationPolicy | None = N
         valid, reason = False, "xfail tests are not allowed"
     elif expected and not policy.allow_expected_failures:
         valid, reason = False, "expected failures are not allowed"
-    elif result.status is ExecutionStatus.ERROR:
-        valid, reason = False, "execution did not pass"
     elif result.status is ExecutionStatus.FAILED and not (
         failed and len(unexpected) == 0
         and all((test_id in expected and policy.allow_expected_failures)

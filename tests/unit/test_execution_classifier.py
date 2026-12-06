@@ -10,3 +10,20 @@ def test_classification():
     assert classify_execution(result(stdout="ImportError: no module named x")) is ExecutionFailureCategory.IMPORT_ERROR
     assert classify_execution(result(stdout="ERROR collecting foo.py")) is ExecutionFailureCategory.COLLECTION_ERROR
     assert classify_execution(result(status=ExecutionStatus.TIMEOUT, timed_out=True)) is ExecutionFailureCategory.TIMEOUT
+
+
+def test_incomplete_execution_classification_matches_validator_rules():
+    for kwargs in (
+        {"status": ExecutionStatus.INCOMPLETE},
+        {"status": ExecutionStatus.CANCELLED},
+        {"status": ExecutionStatus.NOT_RUN},
+        {"status": ExecutionStatus.PASSED, "output_capture_complete": False},
+        {"status": ExecutionStatus.PASSED, "process_group_cleanup_complete": False},
+        {"status": ExecutionStatus.PASSED, "stdout_truncated": True},
+        {"status": ExecutionStatus.PASSED, "stderr_truncated": True},
+        {"status": ExecutionStatus.PASSED, "execution_warnings": ["descendant still running"]},
+    ):
+        assert classify_execution(result(**kwargs)) is ExecutionFailureCategory.INCOMPLETE_EXECUTION
+    assert classify_execution(
+        result(status=ExecutionStatus.TIMEOUT, timed_out=True, execution_warnings=["timed out"])
+    ) is ExecutionFailureCategory.TIMEOUT

@@ -24,6 +24,7 @@ class ExecutionStatus(StrEnum):
     SKIPPED = "skipped"
     CANCELLED = "cancelled"
     NOT_RUN = "not_run"
+    INCOMPLETE = "incomplete"
 
 
 class TestExecutionRequest(ExecutionModel):
@@ -36,6 +37,12 @@ class TestExecutionRequest(ExecutionModel):
     working_directory: str | None = None
     max_stdout_bytes: int = Field(default=1_000_000, ge=0, le=20_000_000)
     max_stderr_bytes: int = Field(default=1_000_000, ge=0, le=20_000_000)
+    # Internal launch binding supplied by the validation engine after it verified
+    # a workspace copy: the descriptor of that directory object and the identity
+    # the launcher must still observe. Excluded from serialization and never
+    # accepted from a client, so a request cannot name its own execution root.
+    launch_directory_fd: int | None = Field(default=None, exclude=True, ge=0)
+    launch_directory_identity: tuple[int, int] | None = Field(default=None, exclude=True)
 
     @field_validator("test_paths")
     @classmethod
@@ -136,6 +143,12 @@ class TestRunResult(ExecutionModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     selected_test_count: int = Field(default=0, ge=0)
+    output_capture_complete: bool = True
+    process_group_cleanup_complete: bool = Field(
+        default=True,
+        description="Whether the managed process group is gone; detached processes cannot be observed here.",
+    )
+    execution_warnings: list[str] = Field(default_factory=list)
 
 
 class ValidationPolicy(ExecutionModel):
@@ -163,6 +176,7 @@ class ExecutionFailureCategory(StrEnum):
     COLLECTION_ERROR = "collection_error"
     IMPORT_ERROR = "import_error"
     TIMEOUT = "timeout"
+    INCOMPLETE_EXECUTION = "incomplete_execution"
     PROCESS_ERROR = "process_error"
     ENVIRONMENT_ERROR = "environment_error"
     UNKNOWN_FAILURE = "unknown_failure"
@@ -174,3 +188,15 @@ class ParsedTestOutput(ExecutionModel):
     collection_error: bool = False
     reliable: bool = False
     summary: TestRunSummary = Field(default_factory=lambda: TestRunSummary(total=0, passed=0, failed=0, errors=0, skipped=0, cancelled=0, not_run=0))
+
+
+def is_incomplete_execution(result: TestRunResult) -> bool:
+    """Return whether execution status, output capture, truncation, or cleanup is incomplete."""
+    return (
+        result.status in {ExecutionStatus.INCOMPLETE, ExecutionStatus.CANCELLED, ExecutionStatus.NOT_RUN}
+        or not result.output_capture_complete
+        or result.stdout_truncated
+        or result.stderr_truncated
+        or not result.process_group_cleanup_complete
+        or bool(result.execution_warnings)
+    )

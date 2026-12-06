@@ -1,11 +1,13 @@
 """Deterministic broad failure classification without root-cause inference."""
-from .models import ExecutionFailureCategory, ExecutionStatus, TestRunResult
+from .models import ExecutionFailureCategory, ExecutionStatus, TestRunResult, is_incomplete_execution
 
 
 def classify_execution(result: TestRunResult) -> ExecutionFailureCategory | None:
     """Classify a result using timeout, structured outcomes, and common diagnostics."""
     if result.timed_out or result.status is ExecutionStatus.TIMEOUT:
         return ExecutionFailureCategory.TIMEOUT
+    if is_incomplete_execution(result):
+        return ExecutionFailureCategory.INCOMPLETE_EXECUTION
     text = (result.stdout + "\n" + result.stderr).lower()
     if "error collecting" in text or "collection error" in text:
         return ExecutionFailureCategory.COLLECTION_ERROR

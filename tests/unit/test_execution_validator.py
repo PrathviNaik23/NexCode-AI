@@ -27,3 +27,21 @@ def test_expected_failure_and_xfail_xpass_policies():
     assert validate_test_run(make(rows=[xfail]), ValidationPolicy(allow_xfail=True)).valid
     assert not validate_test_run(make(ExecutionStatus.FAILED, [xpass])).valid
     assert validate_test_run(make(ExecutionStatus.FAILED, [xpass]), ValidationPolicy(allow_xpass=True)).valid
+
+
+def test_incomplete_truncated_and_warning_runs_are_never_valid():
+    passed = TestCaseExecutionResult(test_id="a", status=ExecutionStatus.PASSED)
+    for status in (ExecutionStatus.INCOMPLETE, ExecutionStatus.CANCELLED, ExecutionStatus.NOT_RUN):
+        verdict = validate_test_run(make(status=status, rows=[passed]))
+        assert not verdict.valid
+    for update in (
+        {"output_capture_complete": False},
+        {"process_group_cleanup_complete": False},
+        {"stdout_truncated": True},
+        {"stderr_truncated": True},
+        {"execution_warnings": ["incomplete capture"]},
+    ):
+        run = make(status=ExecutionStatus.PASSED, rows=[passed]).model_copy(update=update)
+        verdict = validate_test_run(run)
+        assert not verdict.valid
+        assert "incomplete" in verdict.reason
