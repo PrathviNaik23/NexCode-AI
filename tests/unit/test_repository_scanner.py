@@ -1,3 +1,4 @@
+
 from pathlib import Path
 
 import pytest
@@ -28,11 +29,23 @@ def test_scan_project_scans_nested_files_and_returns_stable_metadata(tmp_path: P
 
 
 def test_scan_files_ignores_generated_and_dependency_directories(tmp_path: Path):
-    ignored = (".git", ".venv", "venv", "__pycache__", "node_modules", ".idea", ".vscode", "dist", "build")
+    ignored = (
+        ".git",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "node_modules",
+        ".idea",
+        ".vscode",
+        "dist",
+        "build",
+    )
+
     for directory in ignored:
         target = tmp_path / directory
         target.mkdir()
         (target / "hidden.py").write_text("pass")
+
     (tmp_path / "buildable.py").write_text("pass")
 
     files = scan_files(tmp_path)
@@ -40,11 +53,44 @@ def test_scan_files_ignores_generated_and_dependency_directories(tmp_path: Path)
     assert [record["path"] for record in files] == ["buildable.py"]
 
 
+def test_scan_files_skips_file_and_directory_symlinks(tmp_path: Path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    outside_file = tmp_path / "outside.py"
+    outside_file.write_text("outside")
+
+    outside_directory = tmp_path / "outside_directory"
+    outside_directory.mkdir()
+    (outside_directory / "hidden.py").write_text("hidden")
+
+    regular_file = project / "main.py"
+    regular_file.write_text("print('hello')")
+
+    internal_file_link = project / "internal_link.py"
+    internal_file_link.symlink_to(regular_file)
+
+    external_file_link = project / "external_link.py"
+    external_file_link.symlink_to(outside_file)
+
+    external_directory_link = project / "external_directory"
+    external_directory_link.symlink_to(
+        outside_directory,
+        target_is_directory=True,
+    )
+
+    files = scan_files(project)
+
+    assert [record["path"] for record in files] == ["main.py"]
+
+
 def test_invalid_project_paths_raise_clear_errors(tmp_path: Path):
     with pytest.raises(FileNotFoundError):
         scan_files(tmp_path / "missing")
+
     file_path = tmp_path / "file.py"
     file_path.write_text("pass")
+
     with pytest.raises(NotADirectoryError):
         scan_project(file_path)
 
@@ -70,8 +116,17 @@ def test_detect_languages_accepts_paths_metadata_and_extension_variants():
 
 def test_detect_languages_ignores_missing_or_invalid_metadata():
     assert detect_languages(
-        [None, 1, {}, {"extension": None}, {"extension": []}, {"name": None}, {"path": "no_extension"}]
+        [
+            None,
+            1,
+            {},
+            {"extension": None},
+            {"extension": []},
+            {"name": None},
+            {"path": "no_extension"},
+        ]
     ) == {}
+
     assert detect_languages(None) == {}
     assert detect_languages("single.py") == {}
 
@@ -80,18 +135,20 @@ def test_language_counts_use_deterministic_tie_order():
     files = ["z.py", "a.js", "b.ts", "c.js", "d.py", "e.ts"]
 
     expected = {"JavaScript": 2, "Python": 2, "TypeScript": 2}
+
     assert detect_languages(files) == expected
     assert detect_languages(reversed(files)) == expected
 
 
 def test_detect_frameworks_requires_declared_dependencies(tmp_path: Path):
-    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "package.json").write_text("{}")
 
     assert detect_frameworks(tmp_path) == []
 
 
 def test_detect_fastapi(tmp_path: Path):
     requirements = tmp_path / "requirements.txt"
+
     requirements.write_text(
         "fastapi==0.115.0\n"
         "uvicorn[standard]>=0.34.0\n"
@@ -106,6 +163,7 @@ def test_detect_fastapi(tmp_path: Path):
 
 def test_detect_react(tmp_path: Path):
     package_json = tmp_path / "package.json"
+
     package_json.write_text(
         """
         {
@@ -124,6 +182,7 @@ def test_detect_react(tmp_path: Path):
 
 def test_detect_multiple_frameworks(tmp_path: Path):
     requirements = tmp_path / "requirements.txt"
+
     requirements.write_text(
         "fastapi==0.115.0\n"
         "django==5.0.0\n",
@@ -135,19 +194,35 @@ def test_detect_multiple_frameworks(tmp_path: Path):
     assert frameworks == ["Django", "FastAPI"]
 
 
-def test_detect_frameworks_handles_missing_and_malformed_dependency_files(tmp_path: Path):
+def test_detect_frameworks_handles_missing_and_malformed_dependency_files(
+    tmp_path: Path,
+):
     assert detect_frameworks(tmp_path) == []
 
-    (tmp_path / "requirements.txt").write_text("fastapi==0.1\n", encoding="utf-8")
-    (tmp_path / "package.json").write_text("{invalid json", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text(
+        "fastapi==0.1\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "package.json").write_text(
+        "{invalid json",
+        encoding="utf-8",
+    )
+
     assert detect_frameworks(tmp_path) == ["FastAPI"]
 
 
 @pytest.mark.parametrize(
-    "package_json", ["[]", '{"dependencies": []}', '{"dependencies": {"react": null}}']
+    "package_json",
+    [
+        "[]",
+        '{"dependencies": []}',
+        '{"dependencies": {"react": null}}',
+    ],
 )
 def test_detect_frameworks_ignores_invalid_package_json_shapes(
-    tmp_path: Path, package_json: str
+    tmp_path: Path,
+    package_json: str,
 ):
     (tmp_path / "package.json").write_text(package_json, encoding="utf-8")
 
