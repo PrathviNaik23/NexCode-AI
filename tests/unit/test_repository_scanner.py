@@ -3,7 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from intelligence.repository_scanner.file_analyzer import scan_files
+import intelligence.repository_scanner.file_analyzer as file_analyzer
+
+from intelligence.repository_scanner.file_analyzer import (
+    MAX_FILE_SIZE_BYTES,
+    scan_files,
+)
 from intelligence.repository_scanner.language_detector import detect_languages
 from intelligence.repository_scanner.scanner import scan_project
 from intelligence.repository_scanner.framework_detector import detect_frameworks
@@ -82,6 +87,51 @@ def test_scan_files_skips_file_and_directory_symlinks(tmp_path: Path):
     files = scan_files(project)
 
     assert [record["path"] for record in files] == ["main.py"]
+
+
+@pytest.mark.parametrize(
+    ("file_size", "should_be_included"),
+    [
+        (MAX_FILE_SIZE_BYTES - 1, True),
+        (MAX_FILE_SIZE_BYTES, True),
+        (MAX_FILE_SIZE_BYTES + 1, False),
+    ],
+)
+def test_scan_files_enforces_maximum_file_size(
+    tmp_path: Path,
+    file_size: int,
+    should_be_included: bool,
+):
+    test_file = tmp_path / "sample.py"
+    test_file.write_bytes(b"x" * file_size)
+
+    files = scan_files(tmp_path)
+
+    if should_be_included:
+        assert len(files) == 1
+        assert files[0]["path"] == "sample.py"
+        assert files[0]["size_bytes"] == file_size
+    else:
+        assert files == []
+
+
+def test_scan_files_enforces_maximum_file_count(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(file_analyzer, "MAX_FILES_PER_SCAN", 3)
+
+    for index in range(5):
+        (tmp_path / f"file_{index:02d}.py").write_text("print('hello')")
+
+    files = scan_files(tmp_path)
+
+    assert len(files) == 3
+    assert [record["path"] for record in files] == [
+        "file_00.py",
+        "file_01.py",
+        "file_02.py",
+    ]
 
 
 def test_invalid_project_paths_raise_clear_errors(tmp_path: Path):
