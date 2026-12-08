@@ -134,6 +134,44 @@ def test_scan_files_enforces_maximum_file_count(
     ]
 
 
+@pytest.mark.parametrize(
+    "extension",
+    [
+        ".png",
+        ".jpg",
+        ".mp4",
+        ".zip",
+        ".exe",
+        ".pyc",
+        ".pdf",
+        ".docx",
+        ".woff2",
+    ],
+)
+def test_scan_files_skips_binary_file_extensions(
+    tmp_path: Path,
+    extension: str,
+):
+    (tmp_path / f"sample{extension}").write_bytes(b"binary-content")
+
+    files = scan_files(tmp_path)
+
+    assert files == []
+
+
+def test_scan_files_keeps_unknown_file_extensions(tmp_path: Path):
+    (tmp_path / "custom.sourceformat").write_text(
+        "This is a custom text source file.",
+        encoding="utf-8",
+    )
+
+    files = scan_files(tmp_path)
+
+    assert len(files) == 1
+    assert files[0]["path"] == "custom.sourceformat"
+    assert files[0]["extension"] == ".sourceformat"
+
+
 def test_invalid_project_paths_raise_clear_errors(tmp_path: Path):
     with pytest.raises(FileNotFoundError):
         scan_files(tmp_path / "missing")

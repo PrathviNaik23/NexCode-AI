@@ -19,6 +19,33 @@ IGNORED_DIRECTORIES = {
     "build",
 }
 
+# Common binary, compiled, archive, and document file extensions.
+IGNORED_FILE_EXTENSIONS = {
+    # Images
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp",
+    ".ico", ".tiff", ".tif", ".svg",
+
+    # Audio and video
+    ".mp3", ".wav", ".ogg", ".flac", ".aac",
+    ".mp4", ".mov", ".avi", ".mkv", ".webm",
+
+    # Archives and disk images
+    ".zip", ".rar", ".7z", ".tar", ".gz",
+    ".bz2", ".xz", ".dmg", ".iso",
+
+    # Executables and compiled files
+    ".exe", ".dll", ".so", ".dylib", ".bin",
+    ".pyc", ".pyo", ".class", ".o", ".obj",
+    ".a", ".lib", ".jar", ".war",
+
+    # Documents and office files
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+    ".ppt", ".pptx",
+
+    # Fonts
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+}
+
 # Maximum size of an individual file accepted by the scanner (1 MB).
 MAX_FILE_SIZE_BYTES = 1_048_576
 
@@ -36,10 +63,10 @@ class ScannedFile(TypedDict):
 
 
 def scan_files(project_path: str | Path) -> list[ScannedFile]:
-    """Return regular file metadata beneath project_path.
+    """Return eligible regular file metadata beneath project_path.
 
-    Symbolic links, non-regular files, oversized files, and files beyond
-    the maximum scan count are skipped.
+    Symbolic links, non-regular files, binary file extensions, oversized
+    files, and files beyond the maximum scan count are skipped.
 
     Unreadable entries and directories are skipped.
     Invalid project paths raise FileNotFoundError or NotADirectoryError.
@@ -61,7 +88,6 @@ def scan_files(project_path: str | Path) -> list[ScannedFile]:
     for directory, dirnames, filenames in os.walk(
         root, topdown=True, onerror=ignore_walk_error, followlinks=False
     ):
-        # Stop traversing once the maximum file count is reached.
         if len(files) >= MAX_FILES_PER_SCAN:
             break
 
@@ -97,16 +123,20 @@ def scan_files(project_path: str | Path) -> list[ScannedFile]:
                 if not stat.S_ISREG(metadata.st_mode):
                     continue
 
+                # Skip known binary and unsupported file formats.
+                extension = path.suffix.lower()
+
+                if extension in IGNORED_FILE_EXTENSIONS:
+                    continue
+
                 size_bytes = metadata.st_size
 
-                # Skip files exceeding the configured size limit.
                 if size_bytes > MAX_FILE_SIZE_BYTES:
                     continue
 
                 relative_path = path.relative_to(root).as_posix()
 
             except (OSError, ValueError):
-                # Entries can disappear or become inaccessible during a scan.
                 continue
 
             if relative_path in seen_paths:
@@ -118,7 +148,7 @@ def scan_files(project_path: str | Path) -> list[ScannedFile]:
                 {
                     "name": path.name,
                     "path": relative_path,
-                    "extension": path.suffix.lower(),
+                    "extension": extension,
                     "size_bytes": size_bytes,
                 }
             )
