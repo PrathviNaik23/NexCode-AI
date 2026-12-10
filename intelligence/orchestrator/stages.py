@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from pydantic import BaseModel
+from intelligence.code_graph.analyzer import FunctionGraphAnalyzer
+from intelligence.code_graph.builder import build_function_graph
 
 from intelligence.ast_engine.analyzer import analyze_module as analyze_ast_module
 from intelligence.ast_engine.models import CodeIntelligence, ModuleInfo, SyntaxErrorInfo
@@ -124,6 +126,64 @@ def ast_analysis(context: PipelineContext) -> StageOutcome:
     warnings.extend(("source_read_warning", message) for message in context.source_warnings)
     return StageOutcome(_payload(intelligence), {"parsed_files": len(parsed), "syntax_errors": len(issues)}, tuple(warnings))
 
+def function_graph_analysis(context: PipelineContext) -> StageOutcome:
+    """Build and analyze the function graph from the existing AST results."""
+    if context.code_intelligence is None:
+        raise StageSkipped("AST information is unavailable")
+
+    graph = build_function_graph(context.code_intelligence)
+    analyzer = FunctionGraphAnalyzer(graph)
+
+    entry_points = analyzer.detect_entry_points()
+    entry_point_details = analyzer.get_entry_point_details()
+
+    if not graph.nodes:
+        reachability_status = "not_applicable_empty_graph"
+        metrics = analyzer.get_graph_metrics()
+        unreachable = []
+        dead_code_candidates = []
+    elif not entry_points:
+        reachability_status = "not_assessed_no_entry_points"
+        metrics = analyzer.get_graph_metrics()
+        unreachable = None
+        dead_code_candidates = None
+    else:
+        reachability_status = "assessed"
+        metrics = analyzer.get_graph_metrics(entry_points=entry_points)
+        unreachable = analyzer.get_unreachable_functions(entry_points)
+        dead_code_candidates = analyzer.get_dead_code_candidates(entry_points)
+
+    analysis = {
+        "nodes": [item.model_dump(mode="json") for item in graph.nodes],
+        "edges": [item.model_dump(mode="json") for item in graph.edges],
+        "unresolved_calls": [
+            item.model_dump(mode="json") for item in graph.unresolved_calls
+        ],
+        "entry_points": entry_points,
+        "entry_point_details": entry_point_details,
+        "reachability_status": reachability_status,
+        "unreachable_functions": unreachable,
+        "dead_code_candidates": dead_code_candidates,
+        "metrics": metrics,
+        "limitations": [
+            "Call resolution currently supports same-module bare-name calls.",
+            "Attribute calls and cross-module function calls may remain unresolved.",
+            "Dynamic dispatch, callbacks, framework routes, reflection, and external entry points may be missed.",
+            "Unreachable functions and dead-code candidates are heuristic findings, not proof of dead code."
+        ],
+    }
+
+    context.set_function_graph(graph, analysis)
+
+    return StageOutcome(
+        analysis,
+        {
+            "nodes": len(graph.nodes),
+            "edges": len(graph.edges),
+            "unresolved_calls": len(graph.unresolved_calls),
+            "entry_points": len(entry_points),
+        },
+    )
 
 def dependency_analysis(context: PipelineContext) -> StageOutcome:
     if context.code_intelligence is None:
@@ -296,6 +356,11 @@ def _is_test_path(path: str) -> bool:
 STAGE_DEFINITIONS = (
     StageDefinition(PipelineStage.REPOSITORY_SCAN, (), repository_scan, fatal=True),
     StageDefinition(PipelineStage.AST_ANALYSIS, ("repository",), ast_analysis),
+    StageDefinition(
+        PipelineStage.FUNCTION_GRAPH_ANALYSIS,
+        ("code_intelligence",),
+        function_graph_analysis,
+    ),
     StageDefinition(PipelineStage.DEPENDENCY_ANALYSIS, ("code_intelligence",), dependency_analysis),
     StageDefinition(PipelineStage.IMPACT_ANALYSIS, ("dependency_graph",), impact_analysis),
     StageDefinition(PipelineStage.RISK_ANALYSIS, ("dependency_graph", "impact_analysis"), risk_analysis),

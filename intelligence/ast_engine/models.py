@@ -1,3 +1,4 @@
+
 """Typed Pydantic models for Python source structure and code intelligence."""
 
 from __future__ import annotations
@@ -97,12 +98,28 @@ class SyntaxErrorInfo(ASTModel):
 
 
 class CodeReference(ASTModel):
-    """A typed source reference that can represent dependency or call-graph edges."""
+    """A typed source reference used for dependency relationships."""
 
     source_module: str = Field(..., min_length=1)
     target: str = Field(..., min_length=1)
     line_number: int | None = Field(default=None, ge=1)
-    kind: str = Field(..., min_length=1, description="Reference category, such as import or call.")
+    kind: str = Field(
+        ..., min_length=1, description="Reference category, such as an import."
+    )
+
+
+class FunctionCallReference(ASTModel):
+    """A function call discovered through static AST inspection."""
+
+    source_module: str = Field(..., min_length=1)
+    caller: str = Field(..., min_length=1)
+    target: str = Field(..., min_length=1)
+    line_number: int | None = Field(default=None, ge=1)
+    kind: Literal[
+        "name_call",
+        "attribute_call",
+        "dynamic_call",
+    ]
 
 
 class ModuleInfo(ASTModel):
@@ -116,13 +133,13 @@ class ModuleInfo(ASTModel):
     classes: list[ClassInfo] = Field(default_factory=list)
     syntax_error: SyntaxErrorInfo | None = Field(default=None)
     dependency_references: list[CodeReference] = Field(default_factory=list)
-    call_references: list[CodeReference] = Field(default_factory=list)
+    call_references: list[FunctionCallReference] = Field(default_factory=list)
 
 
 class CodeIntelligence(ASTModel):
-    """Repository-level container for analyzed modules and future graph data."""
+    """Repository-level container for analyzed modules and graph data."""
 
     repository_path: str | None = Field(default=None)
     modules: list[ModuleInfo] = Field(default_factory=list)
     dependency_references: list[CodeReference] = Field(default_factory=list)
-    call_references: list[CodeReference] = Field(default_factory=list)
+    call_references: list[FunctionCallReference] = Field(default_factory=list)

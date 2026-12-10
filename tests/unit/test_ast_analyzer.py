@@ -249,3 +249,126 @@ def test_malformed_function_node_raises_analyzer_error() -> None:
 
     with pytest.raises(ASTAnalysisError, match="function name"):
         analyze_module(malformed, "x.py", "x")
+
+
+def test_top_level_function_call_reference() -> None:
+    result = analyze(
+        "def calculate():\n"
+        "    validate()\n"
+        "\ndef validate():\n"
+        "    pass\n"
+    )
+
+    assert len(result.call_references) == 1
+
+    reference = result.call_references[0]
+    assert reference.source_module == "pkg.sample"
+    assert reference.caller == "calculate"
+    assert reference.target == "validate"
+    assert reference.line_number == 2
+    assert reference.kind == "name_call"
+
+
+def test_class_method_call_reference() -> None:
+    result = analyze(
+        "class UserService:\n"
+        "    def create(self):\n"
+        "        self.validate()\n"
+        "\n"
+        "    def validate(self):\n"
+        "        pass\n"
+    )
+
+    assert len(result.call_references) == 1
+
+    reference = result.call_references[0]
+    assert reference.caller == "UserService.create"
+    assert reference.target == "self.validate"
+    assert reference.line_number == 3
+    assert reference.kind == "attribute_call"
+
+
+def test_nested_function_call_reference() -> None:
+    result = analyze(
+        "def outer():\n"
+        "    def inner():\n"
+        "        validate()\n"
+        "    inner()\n"
+    )
+
+    references = result.call_references
+
+    assert sorted(
+        (ref.caller, ref.target, ref.line_number)
+        for ref in references
+        if ref.line_number is not None
+    ) == [
+        ("outer", "inner", 4),
+        ("outer.inner", "validate", 3),
+    ]
+
+
+def test_nested_class_method_call_reference() -> None:
+    result = analyze(
+        "class User:\n"
+        "    class Settings:\n"
+        "        def load(self):\n"
+        "            validate()\n"
+    )
+
+    assert len(result.call_references) == 1
+
+    reference = result.call_references[0]
+    assert reference.caller == "User.Settings.load"
+    assert reference.target == "validate"
+    assert reference.line_number == 4
+    assert reference.kind == "name_call"
+
+
+def test_async_function_call_reference() -> None:
+    result = analyze(
+        "async def fetch_data():\n"
+        "    await load_data()\n"
+    )
+
+    assert len(result.call_references) == 1
+
+    reference = result.call_references[0]
+    assert reference.caller == "fetch_data"
+    assert reference.target == "load_data"
+    assert reference.line_number == 2
+    assert reference.kind == "name_call"
+
+
+def test_function_call_references_preserve_distinct_calls() -> None:
+    result = analyze(
+        "def process():\n"
+        "    validate()\n"
+        "    validate()\n"
+    )
+
+    references = result.call_references
+
+    assert len(references) == 2
+    assert [
+        (ref.caller, ref.target, ref.line_number)
+        for ref in references
+    ] == [
+        ("process", "validate", 2),
+        ("process", "validate", 3),
+    ]
+
+
+def test_nested_function_calls_are_not_collected_twice() -> None:
+    result = analyze(
+        "def outer():\n"
+        "    def inner():\n"
+        "        validate()\n"
+    )
+
+    references = result.call_references
+
+    assert len(references) == 1
+    assert references[0].caller == "outer.inner"
+    assert references[0].target == "validate"
+    assert references[0].line_number == 3
