@@ -1,4 +1,9 @@
+
+"""NexCode AI FastAPI application."""
+
 from fastapi import FastAPI
+
+from backend.app.api.routes.analysis import router as analysis_router
 from backend.app.api.routes.projects import router as projects_router
 
 app = FastAPI(
@@ -8,6 +13,7 @@ app = FastAPI(
 )
 
 app.include_router(projects_router)
+app.include_router(analysis_router)
 
 
 @app.get("/")
@@ -21,6 +27,4 @@ def root():
 
 @app.get("/health")
 def health():
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
