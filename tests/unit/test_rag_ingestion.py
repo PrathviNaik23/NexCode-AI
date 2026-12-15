@@ -95,3 +95,82 @@ def test_ingestion_returns_empty_list_for_empty_repository(
     tmp_path: Path,
 ) -> None:
     assert ingest_repository(tmp_path) == []
+
+
+def test_ingestion_ignores_default_evaluation_artifacts(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "main.py").write_text("pass\n", encoding="utf-8")
+
+    dataset = tmp_path / "evaluation" / "datasets"
+    dataset.mkdir(parents=True)
+    (dataset / "retrieval_ground_truth.py").write_text(
+        "SECRET_QUERY = 'benchmark question'\n",
+        encoding="utf-8",
+    )
+
+    reports = tmp_path / "evaluation" / "reports"
+    reports.mkdir(parents=True)
+    (reports / "benchmark_report.json").write_text(
+        '{"query": "benchmark question"}\n',
+        encoding="utf-8",
+    )
+
+    documents = ingest_repository(tmp_path)
+
+    assert {
+        doc.metadata.file_path for doc in documents
+    } == {"src/main.py"}
+
+
+def test_ingestion_supports_custom_file_exclusions(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "main.py").write_text("pass\n", encoding="utf-8")
+    (tmp_path / "private.py").write_text("secret = True\n", encoding="utf-8")
+
+    documents = ingest_repository(
+        tmp_path,
+        excluded_paths={"private.py"},
+    )
+
+    assert {
+        doc.metadata.file_path for doc in documents
+    } == {"main.py"}
+
+
+def test_ingestion_supports_custom_directory_exclusions(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "main.py").write_text("pass\n", encoding="utf-8")
+
+    generated = tmp_path / "generated"
+    generated.mkdir()
+    (generated / "output.py").write_text("pass\n", encoding="utf-8")
+
+    documents = ingest_repository(
+        tmp_path,
+        excluded_paths={"generated"},
+    )
+
+    assert {
+        doc.metadata.file_path for doc in documents
+    } == {"main.py"}
+
+
+def test_ingestion_rejects_invalid_exclusion_paths(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "main.py").write_text("pass\n", encoding="utf-8")
+
+    try:
+        ingest_repository(
+            tmp_path,
+            excluded_paths={"../outside.py"},
+        )
+    except ValueError as error:
+        assert "repository-relative" in str(error)
+    else:
+        raise AssertionError("Expected ValueError for invalid exclusion path.")

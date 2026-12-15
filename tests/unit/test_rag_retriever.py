@@ -690,6 +690,76 @@ def test_symbol_ranking_ignores_chunks_without_matching_symbols():
     assert ranked == []
 
 
+def test_symbol_ranking_uses_semantic_rank_as_first_tiebreaker():
+    first = make_chunk("first").model_copy(
+        update={"symbol_name": "ingest_repository"}
+    )
+    second = make_chunk("second").model_copy(
+        update={"symbol_name": "ingest_repository"}
+    )
+
+    ranked = Retriever._rank_symbol_results(
+        Retriever._tokenize("repository ingestion"),
+        (first, second),
+        semantic_ranks={
+            "first": 2,
+            "second": 1,
+        },
+        lexical_ranks={
+            "first": 1,
+            "second": 2,
+        },
+    )
+
+    assert ranked == ["second", "first"]
+
+
+def test_symbol_ranking_uses_lexical_rank_when_semantic_ranks_tie():
+    first = make_chunk("first").model_copy(
+        update={"symbol_name": "ingest_repository"}
+    )
+    second = make_chunk("second").model_copy(
+        update={"symbol_name": "ingest_repository"}
+    )
+
+    ranked = Retriever._rank_symbol_results(
+        Retriever._tokenize("repository ingestion"),
+        (first, second),
+        semantic_ranks={
+            "first": 1,
+            "second": 1,
+        },
+        lexical_ranks={
+            "first": 2,
+            "second": 1,
+        },
+    )
+
+    assert ranked == ["second", "first"]
+
+def test_symbol_ranking_uses_chunk_id_as_final_tiebreaker():
+    first = make_chunk("z_chunk").model_copy(
+        update={"symbol_name": "ingest_repository"}
+    )
+    second = make_chunk("a_chunk").model_copy(
+        update={"symbol_name": "ingest_repository"}
+    )
+
+    ranked = Retriever._rank_symbol_results(
+        Retriever._tokenize("repository ingestion"),
+        (first, second),
+        semantic_ranks={
+            "z_chunk": 1,
+            "a_chunk": 1,
+        },
+        lexical_ranks={
+            "z_chunk": 1,
+            "a_chunk": 1,
+        },
+    )
+
+    assert ranked == ["a_chunk", "z_chunk"]
+
 def test_hybrid_retrieval_rejects_all_zero_weights(
     populated_retriever: Retriever,
 ):

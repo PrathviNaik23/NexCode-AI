@@ -1,5 +1,6 @@
 
 import pytest
+import numpy as np
 
 from intelligence.rag.models import (
     ChunkType,
@@ -178,3 +179,154 @@ def test_search_rejects_invalid_top_k():
             make_embedding("query", (1.0, 0.0)),
             top_k=0,
         )
+
+
+def test_search_reuses_cached_matrix(monkeypatch):
+    store = InMemoryVectorStore()
+
+    store.upsert(
+        make_chunk("chunk-001"),
+        make_embedding("chunk-001", (1.0, 0.0)),
+    )
+    store.upsert(
+        make_chunk("chunk-002"),
+        make_embedding("chunk-002", (0.0, 1.0)),
+    )
+
+    original_asarray = np.asarray
+    matrix_conversions = 0
+
+    def tracking_asarray(*args, **kwargs):
+        nonlocal matrix_conversions
+
+        result = original_asarray(*args, **kwargs)
+
+        if (
+            isinstance(args[0], list)
+            and args[0]
+            and isinstance(args[0][0], (tuple, list))
+        ):
+            matrix_conversions += 1
+
+        return result
+
+    monkeypatch.setattr(np, "asarray", tracking_asarray)
+
+    query = make_embedding("query", (1.0, 0.0))
+
+    store.search(query)
+    first_count = matrix_conversions
+
+    store.search(query)
+
+    assert matrix_conversions == first_count
+
+
+def test_upsert_invalidates_cached_matrix():
+    store = InMemoryVectorStore()
+
+    store.upsert(
+        make_chunk("chunk-001"),
+        make_embedding("chunk-001", (1.0, 0.0)),
+    )
+
+    query = make_embedding("query", (1.0, 0.0))
+
+    first_results = store.search(query)
+
+    store.upsert(
+        make_chunk("chunk-002"),
+        make_embedding("chunk-002", (0.0, 1.0)),
+    )
+
+    second_results = store.search(query)
+
+    assert len(first_results) == 1
+    assert len(second_results) == 2
+
+
+def test_delete_invalidates_cached_matrix():
+    store = InMemoryVectorStore()
+
+    store.upsert(
+        make_chunk("chunk-001"),
+        make_embedding("chunk-001", (1.0, 0.0)),
+    )
+    store.upsert(
+        make_chunk("chunk-002"),
+        make_embedding("chunk-002", (0.0, 1.0)),
+    )
+
+    query = make_embedding("query", (1.0, 0.0))
+
+    store.search(query)
+    store.delete("chunk-001")
+
+    results = store.search(
+        make_embedding("query", (0.0, 1.0))
+    )
+
+    assert len(results) == 1
+    assert results[0].chunk.chunk_id == "chunk-002"
+
+
+def test_clear_invalidates_cached_matrix():
+    store = InMemoryVectorStore()
+
+    store.upsert(
+        make_chunk("chunk-001"),
+        make_embedding("chunk-001", (1.0, 0.0)),
+    )
+
+    query = make_embedding("query", (1.0, 0.0))
+
+    store.search(query)
+    store.clear()
+
+    assert store.count == 0
+    assert store.search(query) == []
+
+
+def test_all_chunks_returns_every_indexed_chunk():
+    store = InMemoryVectorStore()
+
+    first = make_chunk("chunk-001")
+    second = make_chunk("chunk-002")
+
+    store.upsert(
+        first,
+        make_embedding("chunk-001", (1.0, 0.0)),
+    )
+    store.upsert(
+        second,
+        make_embedding("chunk-002", (0.0, 1.0)),
+    )
+
+    chunks = store.all_chunks()
+
+    assert chunks == (first, second)
+    assert len(chunks) == 2
+
+
+def test_all_chunks_returns_snapshot_after_mutation():
+    store = InMemoryVectorStore()
+
+    first = make_chunk("chunk-001")
+
+    store.upsert(
+        first,
+        make_embedding("chunk-001", (1.0, 0.0)),
+    )
+
+    snapshot = store.all_chunks()
+
+    store.delete("chunk-001")
+
+    assert snapshot == (first,)
+    assert store.all_chunks() == ()
+
+
+def test_all_chunks_returns_empty_tuple_for_empty_store():
+    store = InMemoryVectorStore()
+
+    assert store.all_chunks() == ()

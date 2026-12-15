@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from intelligence.rag.models import (
     CodeChunk,
     EmbeddingVector,
@@ -25,6 +27,11 @@ class InMemoryVectorStore:
         self._dimensions: int | None = None
         self._model_name: str | None = None
 
+        # Cached NumPy search data.
+        self._matrix: np.ndarray | None = None
+        self._norms: np.ndarray | None = None
+        self._matrix_chunk_ids: tuple[str, ...] = ()
+
     @property
     def count(self) -> int:
         return len(self._chunks)
@@ -36,6 +43,60 @@ class InMemoryVectorStore:
     @property
     def model_name(self) -> str | None:
         return self._model_name
+
+    def all_chunks(self) -> tuple[CodeChunk, ...]:
+        """Return an immutable snapshot of all indexed chunks."""
+        return tuple(self._chunks.values())
+
+    def _invalidate_search_cache(self) -> None:
+        """Invalidate cached matrix and norms after store mutation."""
+        self._matrix = None
+        self._norms = None
+        self._matrix_chunk_ids = ()
+
+    def _build_search_cache(self) -> None:
+        """Build and cache the vector matrix and its norms."""
+        chunk_ids = tuple(self._vectors.keys())
+
+        if not chunk_ids:
+            self._invalidate_search_cache()
+            return
+
+        matrix = np.asarray(
+            [
+                self._vectors[chunk_id].values
+                for chunk_id in chunk_ids
+            ],
+            dtype=np.float64,
+        )
+
+        if not np.isfinite(matrix).all():
+            raise VectorStoreError(
+                "Stored embedding values must be finite."
+            )
+
+        norms = np.linalg.norm(matrix, axis=1)
+
+        if (
+            not np.isfinite(norms).all()
+            or np.any(norms == 0)
+        ):
+            raise VectorStoreError(
+                "Stored embeddings must have finite, non-zero magnitudes."
+            )
+
+        self._matrix = matrix
+        self._norms = norms
+        self._matrix_chunk_ids = chunk_ids
+
+    def _ensure_search_cache(self) -> None:
+        """Build search data only when missing or stale."""
+        if (
+            self._matrix is None
+            or self._norms is None
+            or self._matrix_chunk_ids != tuple(self._vectors.keys())
+        ):
+            self._build_search_cache()
 
     def upsert(
         self,
@@ -71,9 +132,9 @@ class InMemoryVectorStore:
             sum(value * value for value in embedding.values)
         )
 
-        if magnitude == 0:
+        if not math.isfinite(magnitude) or magnitude == 0:
             raise VectorStoreError(
-                "Zero-vector embeddings cannot be stored."
+                "Embedding must have a finite, non-zero magnitude."
             )
 
         self._chunks[chunk.chunk_id] = chunk
@@ -82,6 +143,8 @@ class InMemoryVectorStore:
         if self._dimensions is None:
             self._dimensions = embedding.dimensions
             self._model_name = embedding.model_name
+
+        self._invalidate_search_cache()
 
     def get(self, chunk_id: str) -> CodeChunk | None:
         """Return a stored chunk, if present."""
@@ -99,6 +162,7 @@ class InMemoryVectorStore:
             self._dimensions = None
             self._model_name = None
 
+        self._invalidate_search_cache()
         return True
 
     def clear(self) -> None:
@@ -107,6 +171,7 @@ class InMemoryVectorStore:
         self._vectors.clear()
         self._dimensions = None
         self._model_name = None
+        self._invalidate_search_cache()
 
     def search(
         self,
@@ -135,55 +200,68 @@ class InMemoryVectorStore:
                 "Query embedding model does not match the store."
             )
 
-        if any(
-            not math.isfinite(value)
-            for value in query.values
-        ):
+        query_array = np.asarray(
+            query.values,
+            dtype=np.float64,
+        )
+
+        if not np.isfinite(query_array).all():
             raise VectorStoreError(
                 "Query embedding values must be finite."
             )
 
-        query_norm = math.sqrt(
-            sum(value * value for value in query.values)
+        query_norm = float(np.linalg.norm(query_array))
+
+        if not math.isfinite(query_norm) or query_norm == 0:
+            raise VectorStoreError(
+                "Zero-vector or invalid-magnitude queries cannot be searched."
+            )
+
+        self._ensure_search_cache()
+
+        assert self._matrix is not None
+        assert self._norms is not None
+
+        similarities = (
+            self._matrix @ query_array
+        ) / (
+            self._norms * query_norm
         )
 
-        if query_norm == 0:
-            raise VectorStoreError(
-                "Zero-vector queries cannot be searched."
+        similarities = np.clip(
+            similarities,
+            -1.0,
+            1.0,
+        )
+
+        candidate_count = min(top_k, len(self._matrix_chunk_ids))
+
+        if candidate_count < len(self._matrix_chunk_ids):
+            candidate_indices = np.argpartition(
+                -similarities,
+                candidate_count - 1,
+            )[:candidate_count]
+        else:
+            candidate_indices = np.arange(
+                len(self._matrix_chunk_ids)
             )
 
-        results: list[tuple[str, float]] = []
-
-        for chunk_id, stored_embedding in self._vectors.items():
-            stored_norm = math.sqrt(
-                sum(value * value for value in stored_embedding.values)
-            )
-
-            dot_product = sum(
-                left * right
-                for left, right in zip(
-                    query.values,
-                    stored_embedding.values,
-                )
-            )
-
-            score = dot_product / (query_norm * stored_norm)
-
-            # Protect against tiny floating-point boundary errors.
-            score = max(-1.0, min(1.0, score))
-
-            results.append((chunk_id, score))
-
-        results.sort(key=lambda item: (-item[1], item[0]))
+        ranked_indices = sorted(
+            candidate_indices.tolist(),
+            key=lambda index: (
+                -float(similarities[index]),
+                self._matrix_chunk_ids[index],
+            ),
+        )
 
         return [
             RetrievalResult(
-                chunk=self._chunks[chunk_id],
-                score=score,
+                chunk=self._chunks[self._matrix_chunk_ids[index]],
+                score=float(similarities[index]),
                 rank=rank,
             )
-            for rank, (chunk_id, score) in enumerate(
-                results[:top_k],
+            for rank, index in enumerate(
+                ranked_indices,
                 start=1,
             )
         ]

@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from collections.abc import Iterable
 
 from intelligence.rag.models import (
     DocumentLanguage,
@@ -41,6 +42,7 @@ SUPPORTED_EXTENSIONS: dict[str, DocumentLanguage] = {
     ".sql": DocumentLanguage.SQL,
 }
 
+
 IGNORED_DIRECTORIES = {
     ".git",
     ".hg",
@@ -61,15 +63,62 @@ IGNORED_DIRECTORIES = {
 }
 
 
+DEFAULT_IGNORED_PATHS = frozenset({
+    "evaluation/datasets/retrieval_ground_truth.py",
+    "evaluation/reports",
+})
+
+
+def _normalize_excluded_paths(
+    excluded_paths: Iterable[str] | None,
+) -> frozenset[str]:
+    """Normalize and validate repository-relative exclusion paths."""
+    normalized = set(DEFAULT_IGNORED_PATHS)
+
+    if excluded_paths is None:
+        return frozenset(normalized)
+
+    for excluded_path in excluded_paths:
+        if not isinstance(excluded_path, str):
+            raise ValueError("Excluded paths must be strings.")
+
+        path = excluded_path.replace("\\", "/").strip("/")
+        parsed = PurePosixPath(path)
+
+        if not path or parsed.is_absolute() or ".." in parsed.parts:
+            raise ValueError(
+                "Excluded paths must be valid repository-relative paths."
+            )
+
+        normalized.add(path)
+
+    return frozenset(normalized)
+
+
+def _is_excluded_path(
+    relative_path: str,
+    excluded_paths: frozenset[str],
+) -> bool:
+    """Check whether a file matches an excluded file or directory."""
+    return any(
+        relative_path == excluded
+        or relative_path.startswith(excluded + "/")
+        for excluded in excluded_paths
+    )
+
+
 def ingest_repository(
     repository_root: str | Path,
     *,
     max_file_bytes: int = 1_000_000,
+    excluded_paths: Iterable[str] | None = None,
 ) -> list[RepositoryDocument]:
     """Read supported text files and return deterministic repository documents.
 
     This function performs static file reading only. It never imports or
     executes repository code.
+
+    Default and custom exclusions are applied before reading file contents.
     """
     if max_file_bytes <= 0:
         raise ValueError("max_file_bytes must be greater than zero.")
@@ -79,13 +128,22 @@ def ingest_repository(
     if not root.is_dir():
         raise NotADirectoryError("Repository root must be a directory.")
 
+    exclusions = _normalize_excluded_paths(excluded_paths)
     documents: list[RepositoryDocument] = []
 
     for file_path in sorted(root.rglob("*")):
         if not file_path.is_file():
             continue
 
-        if any(part in IGNORED_DIRECTORIES for part in file_path.relative_to(root).parts):
+        relative_path = file_path.relative_to(root).as_posix()
+
+        if any(
+            part in IGNORED_DIRECTORIES
+            for part in file_path.relative_to(root).parts
+        ):
+            continue
+
+        if _is_excluded_path(relative_path, exclusions):
             continue
 
         if file_path.is_symlink():
@@ -113,7 +171,6 @@ def ingest_repository(
         except (OSError, UnicodeDecodeError, RuntimeError):
             continue
 
-        relative_path = file_path.relative_to(root).as_posix()
         content_hash = hashlib.sha256(raw_content).hexdigest()
 
         document_id = hashlib.sha256(

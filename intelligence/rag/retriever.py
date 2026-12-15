@@ -330,13 +330,19 @@ class Retriever:
     def _rank_symbol_results(
         query_tokens: list[str],
         chunks: tuple,
+        *,
+        semantic_ranks: dict[str, int] | None = None,
+        lexical_ranks: dict[str, int] | None = None,
     ) -> list[str]:
-        """Rank chunks by overlap between query tokens and symbol names."""
+        """Rank chunks by symbol overlap, then semantic and lexical rank."""
         if not query_tokens or not chunks:
             return []
 
+        semantic_ranks = semantic_ranks or {}
+        lexical_ranks = lexical_ranks or {}
+
         query_token_set = set(query_tokens)
-        matches: list[tuple[int, str]] = []
+        matches = []
 
         for chunk in chunks:
             if not chunk.symbol_name:
@@ -351,19 +357,25 @@ class Retriever:
             )
 
             if overlap > 0:
-                matches.append(
-                    (overlap, chunk.chunk_id)
-                )
+                matches.append((
+                    overlap,
+                    semantic_ranks.get(chunk.chunk_id, 10**18),
+                    lexical_ranks.get(chunk.chunk_id, 10**18),
+                    chunk.chunk_id,
+                ))
 
-        # More matching symbol tokens rank higher.
-        # Chunk ID provides deterministic tie-breaking.
         matches.sort(
-            key=lambda item: (-item[0], item[1])
+            key=lambda item: (
+                -item[0],
+                item[1],
+                item[2],
+                item[3],
+            )
         )
 
         return [
             chunk_id
-            for _, chunk_id in matches
+            for _, _, _, chunk_id in matches
         ]
 
     def _apply_filters(
@@ -571,9 +583,27 @@ class Retriever:
 
         # Optional symbol-name RRF contribution.
         if symbol_weight > 0:
+            semantic_ranks = {
+                chunk_id: rank
+                for rank, chunk_id in enumerate(
+                    semantic_ids,
+                    start=1,
+                )
+            }
+
+            lexical_ranks = {
+                chunk_id: rank
+                for rank, chunk_id in enumerate(
+                    lexical_ids,
+                    start=1,
+                )
+            }
+
             symbol_ids = self._rank_symbol_results(
                 query_tokens,
                 eligible_chunks,
+                semantic_ranks=semantic_ranks,
+                lexical_ranks=lexical_ranks,
             )
 
             for rank, chunk_id in enumerate(
