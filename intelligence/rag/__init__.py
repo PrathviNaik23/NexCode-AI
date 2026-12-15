@@ -1,7 +1,11 @@
-
 """Repository-aware Retrieval-Augmented Generation foundation."""
 
 from intelligence.rag.chunker import chunk_document
+from intelligence.rag.context_builder import (
+    ContextBuildResult,
+    ContextBuilder,
+    ContextExclusion,
+)
 from intelligence.rag.embeddings import EmbeddingProvider
 from intelligence.rag.ingestion import ingest_repository
 from intelligence.rag.models import (
@@ -22,6 +26,9 @@ from intelligence.rag.vector_store import (
 __all__ = [
     "ChunkType",
     "CodeChunk",
+    "ContextBuildResult",
+    "ContextBuilder",
+    "ContextExclusion",
     "DocumentLanguage",
     "DocumentMetadata",
     "EmbeddingProvider",
