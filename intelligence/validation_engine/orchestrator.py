@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from pydantic import ValidationError
 
 from intelligence.diagnosis_engine.evidence import redact_secrets
-from intelligence.execution_engine import run_tests
+from .docker_adapter import run_docker_tests
 from intelligence.execution_engine.command import build_execution_command
 from intelligence.execution_engine.models import (ExecutionStatus, TestExecutionRequest,
                                                    TestRunResult, TestRunSummary)
@@ -31,13 +31,27 @@ from .workspace import (ExclusionError, WorkspaceError, copy_repository, create_
                         entries_differ, open_directory_fd, open_trusted_directory_fd,
                         ownership_classification, path_is_within, remove_tree_at, require_secure_fs)
 
+def run_tests(config: TestExecutionRequest) -> TestRunResult:
+    """Execute validation tests through the restricted Docker adapter.
+
+    Kept as a module-level function so existing validation tests can
+    replace it with a controlled test double.
+    """
+    return run_docker_tests(
+        config,
+        workspace_root=config.repository_root,
+    )
+
+
 SANDBOX_LIMITATION = (
-    "On macOS, validation tests run under the deprecated sandbox-exec Seatbelt utility: writes are restricted to "
-    "the disposable validation workspace, writes to its .git entry are denied, and network access is denied. "
-    "File reads remain unrestricted, so this is not an execution sandbox boundary, confidentiality boundary, "
-    "or VM/container security boundary. "
-    "The direct pipeline execution path is not covered by this validation-only sandbox. Detached processes and "
-    "same-UID attacks are not fully contained."
+    "Validation tests execute in Docker containers with network access disabled, a read-only container root "
+    "filesystem, a non-root user, all Linux capabilities dropped, no-new-privileges, and configured CPU, memory, "
+    "process, timeout, and output limits. Only the disposable validation workspace is bind-mounted, and that "
+    "mount is writable so tests can execute. Docker Desktop and the host kernel remain part of the trusted "
+    "computing base. Workspace path validation and Docker bind-mount setup are not atomic, so a same-UID "
+    "time-of-check/time-of-use race remains possible. Container isolation is defense in depth, not a guarantee "
+    "against every container escape or host compromise. The direct pipeline execution path is not covered by "
+    "this validation-only Docker sandbox."
 )
 OUTPUT_LIMITATION = "Opt-in execution output receives best-effort secret redaction; do not treat it as safe for sharing."
 SNAPSHOT_LIMITATION = (
@@ -385,15 +399,23 @@ def _apply_and_validate(request: ValidationRequest, root: Path, base_copy: Path,
                         warnings=["baseline workspace entries changed while the baseline tests ran; patched "
                                   "tests were not executed because the comparison would not reflect the baseline"],
                         limitations=[SNAPSHOT_LIMITATION, TEMP_BASE_LIMITATION, DETERMINISM_LIMITATION])
-    except WorkspaceMetadataError:
-        return emit(ValidationStatus.INCONCLUSIVE, workspace_status=WorkspaceStatus.CREATED,
-                    patch_status=PatchApplicationStatus.APPLIED,
-                    warnings=["ACL or extended-attribute inspection failed or found unsupported metadata before "
-                              "patched execution"])
+    except WorkspaceMetadataError as error:
+        return emit(
+            ValidationStatus.INCONCLUSIVE,
+            workspace_status=WorkspaceStatus.CREATED,
+            patch_status=PatchApplicationStatus.APPLIED,
+            baseline=baseline,
+            warnings=[f"Metadata verification failed before patched execution: {error}"],
+        )
     except (WorkspaceError, OSError) as error:
-        return emit(ValidationStatus.INCONCLUSIVE, workspace_status=WorkspaceStatus.CREATED,
-                    patch_status=PatchApplicationStatus.APPLIED,
-                    warnings=[f"workspaces could not be re-verified before patched execution: {error}"])
+        return emit(
+            ValidationStatus.INCONCLUSIVE,
+            workspace_status=WorkspaceStatus.CREATED,
+            patch_status=PatchApplicationStatus.APPLIED,
+            baseline=baseline,
+            warnings=[f"Workspace could not be re-verified before patched execution: {error}"],
+            limitations=[SNAPSHOT_LIMITATION, TEMP_BASE_LIMITATION],
+        )
     patched = _run_sanitized(request.execution, patched_copy, root, request.include_raw_output, patched_copy_fd)
     try:
         # The tree that was actually executed must still be the tree that was
@@ -812,7 +834,7 @@ def _run_sanitized(config: TestExecutionRequest, workspace: Path, original_root:
             execution_warnings=[f"workspace identity could not be established before execution: {error}"],
             started_at=now, completed_at=now, working_directory="",
         )
-    except Exception:
+    except Exception as error:
         now = datetime.now(timezone.utc)
         run = TestRunResult(
             execution_id="validation-execution-error", status=ExecutionStatus.ERROR,

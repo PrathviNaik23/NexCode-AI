@@ -114,7 +114,7 @@ def test_execution_config_is_equivalent_and_verified_requires_comparison(tmp_pat
     assert report.patched_execution.test_results[0].test_id == report_test_id
     assert "tests/test_service.py::test_calculate" not in report.model_dump_json()
     assert report.baseline_execution.working_directory == ""
-    assert any("not an execution sandbox" in item for item in report.limitations)
+    assert any("container escape" in item for item in report.limitations)
     serialized = report.model_dump_json()
     assert all(os.path.realpath(call.repository_root) not in serialized for call in calls)
 

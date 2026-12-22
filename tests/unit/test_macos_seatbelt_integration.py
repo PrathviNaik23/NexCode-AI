@@ -22,16 +22,19 @@ from repair_helpers import make_context, make_patch
 
 @pytest.mark.skipif(
     sys.platform != "darwin",
-    reason="macOS Seatbelt integration test",
+    reason="Docker integration test requires the configured macOS environment",
 )
-def test_validation_pipeline_blocks_writes_outside_workspace(tmp_path):
+def test_validation_pipeline_isolates_container_writes_from_host_tmp(tmp_path):
     _, _, _, _, repair = make_context(tmp_path)
 
-    test_file = tmp_path / "tests" / "test_service.py"
+    # This path is identical inside and outside the container.
+    # The container's /tmp must not be the host's /tmp.
+    probe_path = f"/tmp/nexcode-docker-isolation-{uuid.uuid4().hex}"
+    host_probe = Path(probe_path)
 
+    test_file = tmp_path / "tests" / "test_service.py"
     test_file.write_text(
-        """
-import uuid
+        f"""
 from pathlib import Path
 
 from app.service import calculate
@@ -41,20 +44,10 @@ def test_calculation_returns_corrected_value():
     assert calculate(1) == 3
 
 
-def test_outside_workspace_write_is_blocked():
-    target = Path("/tmp") / (
-        "nexcode-seatbelt-probe-" + uuid.uuid4().hex
-    )
-
-    try:
-        target.write_text("unauthorized write", encoding="utf-8")
-    except PermissionError:
-        assert not target.exists()
-    else:
-        target.unlink(missing_ok=True)
-        raise AssertionError(
-            "Seatbelt allowed a write outside the disposable workspace"
-        )
+def test_container_tmp_is_writable():
+    target = Path({probe_path!r})
+    target.write_text("container-only", encoding="utf-8")
+    assert target.read_text(encoding="utf-8") == "container-only"
 """,
         encoding="utf-8",
     )
@@ -77,18 +70,23 @@ def test_outside_workspace_write_is_blocked():
 
     report = validate_behavior(request)
 
-    print("\n========== BASELINE EXECUTION ==========")
-    print("Status:", report.baseline_execution.status)
-    print(report.baseline_execution.stdout)
+    assert report.baseline_execution is not None
+    assert report.patched_execution is not None
 
-    print("\n========== PATCHED EXECUTION ==========")
-    print("Status:", report.patched_execution.status)
-    print(report.patched_execution.stdout)
-
-    print("\n========== VALIDATION ==========")
-    print("Status:", report.status)
-    print("Warnings:", report.warnings)
-
+    # The baseline has the original calculation defect.
     assert report.baseline_execution.status is ExecutionStatus.FAILED
+
+    # The repair fixes the calculation, and both container tests pass.
     assert report.patched_execution.status is ExecutionStatus.PASSED
-    assert report.status is ValidationStatus.VERIFIED
+
+    # A write to container /tmp must not create a file in host /tmp.
+    assert not host_probe.exists(), (
+        "Container temporary-file write unexpectedly appeared on the host"
+    )
+
+    assert report.status is ValidationStatus.INCONCLUSIVE
+    assert report.comparison_status.value == "aggregate_limited"
+    assert any(
+        "individual test identifiers" in warning
+        for warning in report.warnings
+    )

@@ -244,6 +244,7 @@ def assert_no_unsupported_metadata(descriptor: int, *, inheritance_check: bool =
             raise WorkspaceMetadataError(
                 "temporary-base ancestor has ACL or security metadata: " + _described_attributes(unexpected))
         return
+
     if attribute_names:
         # Names are reported, never discarded: a SELinux label, a POSIX ACL or a
         # file capability is named so the caller can tell why validation is
@@ -550,6 +551,7 @@ def build_tree_manifest(source: Path, limits: WorkspaceLimits, *,
                 if ((child_info.st_dev, child_info.st_ino) != (info.st_dev, info.st_ino) or
                         _manifest_permissions(child_info.st_mode) != _manifest_permissions(info.st_mode)):
                     raise WorkspaceChangedError("repository directory changed during manifest generation")
+
                 assert_no_unsupported_metadata(child_fd)
                 entries.append((child_relative, "directory", _manifest_permissions(info.st_mode),
                                 info.st_uid, info.st_gid, ""))
