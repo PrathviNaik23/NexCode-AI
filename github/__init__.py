@@ -1,0 +1,71 @@
+"""GitHub API integration package."""
+
+from .client import GitHubClient, GitHubConfig
+from .errors import (
+    GitHubAPIError,
+    GitHubAuthenticationError,
+    GitHubConfigurationError,
+    GitHubConnectionError,
+    GitHubError,
+    GitHubNotFoundError,
+    GitHubPermissionError,
+    GitHubRateLimitError,
+    GitHubResponseError,
+    GitHubResponseTooLargeError,
+    GitHubTimeoutError,
+)
+from .repository import GitHubRepository, RepositoryContent, RepositoryMetadata
+from .branches import Branch, BranchCommit, get_branch, list_branches
+from .commits import ChangedFile, Commit, CommitPerson, get_commit, list_commits
+from .pull_requests import (
+    PullRequest,
+    PullRequestComment,
+    PullRequestCommit,
+    PullRequestFile,
+    PullRequestReview,
+    get_pull_request,
+    list_pull_request_comments,
+    list_pull_request_commits,
+    list_pull_request_files,
+    list_pull_request_reviews,
+    list_pull_requests,
+)
+
+__all__ = [
+    "GitHubClient",
+    "GitHubConfig",
+    "GitHubError",
+    "GitHubConfigurationError",
+    "GitHubAuthenticationError",
+    "GitHubPermissionError",
+    "GitHubNotFoundError",
+    "GitHubRateLimitError",
+    "GitHubAPIError",
+    "GitHubConnectionError",
+    "GitHubTimeoutError",
+    "GitHubResponseError",
+    "GitHubResponseTooLargeError",
+    "GitHubRepository",
+    "RepositoryMetadata",
+    "RepositoryContent",
+    "Branch",
+    "BranchCommit",
+    "list_branches",
+    "get_branch",
+    "CommitPerson",
+    "ChangedFile",
+    "Commit",
+    "list_commits",
+    "get_commit",
+    "PullRequest",
+    "PullRequestFile",
+    "PullRequestCommit",
+    "PullRequestReview",
+    "PullRequestComment",
+    "list_pull_requests",
+    "get_pull_request",
+    "list_pull_request_files",
+    "list_pull_request_commits",
+    "list_pull_request_reviews",
+    "list_pull_request_comments",
+]
